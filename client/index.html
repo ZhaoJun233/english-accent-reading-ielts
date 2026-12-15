@@ -7,12 +7,24 @@
     <!-- Empty inline icon: stops the browser fetching /favicon.ico, which
          lives outside the space's routes and fails auth. -->
     <link rel="icon" href="data:," />
-    <title>英语口音&阅读&雅思</title>
+    <title>回声英语 Echo</title>
     <script src="./src/main.tsx" type="module"></script>
   </head>
   <body>
-    <div
-      data-generated-space-root=""
-    ></div>
+    <div data-generated-space-root="">
+      <div id="boot-splash" style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#EEF4FF;color:#0B1B4D;font-family:system-ui,sans-serif">
+        <div style="font-size:28px;font-weight:800">回声英语 Echo</div>
+        <div style="width:36px;height:36px;border:4px solid #D7E2FF;border-top-color:#0057FF;border-radius:50%;animation:boot-spin 0.8s linear infinite"></div>
+        <div id="boot-msg" style="font-size:15px;color:#5B6B9A">正在打开…</div>
+        <button id="boot-reload" style="display:none;padding:10px 22px;border:0;border-radius:999px;background:#0057FF;color:#fff;font-size:15px;font-weight:700" onclick="location.reload()">重新加载</button>
+      </div>
+      <style>@keyframes boot-spin{to{transform:rotate(360deg)}}</style>
+      <script>
+        setTimeout(function(){
+          var m=document.getElementById('boot-msg'),b=document.getElementById('boot-reload');
+          if(m&&document.getElementById('boot-splash')){m.textContent='打开得有点慢，可能是网络问题';if(b)b.style.display='block';}
+        },12000);
+      </script>
+    </div>
   </body>
 </html>

@@ -120,8 +120,10 @@ export function useVoiceCast(accent: "us" | "uk", seed = ""): Cast {
 
 // Prime the voice list early: many browsers only populate it asynchronously.
 if (ttsSupported) {
-  window.speechSynthesis.getVoices();
-  window.speechSynthesis.addEventListener("voiceschanged", () => window.speechSynthesis.getVoices());
+  try {
+    window.speechSynthesis.getVoices();
+    window.speechSynthesis.addEventListener("voiceschanged", () => window.speechSynthesis.getVoices());
+  } catch { /* some WebViews expose speechSynthesis but throw on use */ }
 }
 
 function waitForVoices(): Promise<void> {

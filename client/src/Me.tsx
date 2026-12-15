@@ -61,7 +61,7 @@ export function Me() {
     <Settings full/>
     <button className="reset" onClick={() => { reset.reset(); setConfirm(true); }}><Trash2 size={18}/>重置学习进度 Reset progress</button>
     {reset.isSuccess && <p role="status" className="center-text">学习进度已重置。</p>}
-    <small className="center-text">英语口音&amp;阅读&amp;雅思 · {number(stats.total)} 词 · 词库来源 ECDICT (MIT)</small>
+    <small className="center-text">回声英语 Echo · {number(stats.total)} 词 · 词库来源 ECDICT (MIT)</small>
     {confirm && <Confirm title="重置学习进度？" text="将永久清除单词进度、收藏、学习轮次、对话完成记录和阅读短文及成绩。学习设置和词汇详解会保留。" action="确认重置 Reset" pending={reset.isPending} error={reset.error} cancel={() => setConfirm(false)} confirm={() => reset.mutate()}/>}
   </div>;
 }

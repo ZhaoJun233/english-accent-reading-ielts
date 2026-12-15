@@ -1,4 +1,4 @@
-# 英语口音 & 阅读 & 雅思 · English Accent, Reading & IELTS
+# 回声英语 Echo · English Accent, Reading & IELTS
 
 手机优先、中英双语的英语学习应用：新词与到期复习混在同一轮里学（没有单独的复习模式），口语发音优先，覆盖日常对话与雅思/托福词汇。
 

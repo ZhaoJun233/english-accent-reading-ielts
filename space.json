@@ -1,7 +1,7 @@
 {
   "description": "英语学习软件，手机优先，中英双语界面，主色高饱和蓝色、紫色点缀、不用褐色棕色，图标大、粗、醒目、可爱并填满整个图标。核心是新词与到期复习混在同一轮流程里学习，口语发音优先，覆盖日常对话，含雅思/托福分级单词本。",
   "entry": "client/dist/index.html",
-  "name": "英语口音&阅读&雅思",
+  "name": "回声英语 Echo",
   "platformVersion": 33,
   "runtime": "typescript",
   "slug": "ying-yu-kou-yin-yue-du-ya-si"
