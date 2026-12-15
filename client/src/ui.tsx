@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AudioLines, Check, Ear, Heart, Layers3, LoaderCircle, Mic, RefreshCw, Square, Volume2, X, type LucideIcon } from "lucide-react";
 import { api, type ApiResponse } from "./api";
-import { checkSupported, recordingSupported, speak, stopSpeaking, ttsSupported, useRecorder, useSpeechCheck } from "./speech";
+import { checkSupported, recordingSupported, speak, stopSpeaking, ttsSupported, useRecorder, useSpeechCheck, type SpeakerRole } from "./speech";
 
 export type HomeData = ApiResponse<typeof api, "getHome">;
 export type Word = ApiResponse<typeof api, "getWord">["word"];
@@ -80,7 +80,7 @@ export function TierProgress() {
   </section>;
 }
 
-export function Speaker({ text, accent, label }: { text: string; accent?: "us" | "uk"; label?: string }) {
+export function Speaker({ text, accent, label, speaker, castSeed }: { text: string; accent?: "us" | "uk"; label?: string; speaker?: SpeakerRole; castSeed?: string }) {
   const { home: { settings } } = useLearning();
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
@@ -90,7 +90,7 @@ export function Speaker({ text, accent, label }: { text: string; accent?: "us" |
     setFailed(false);
     setPlaying(true);
     const reset = () => setPlaying(false);
-    speak(text, { ...settings, accent: accent ?? settings.accent }, reset, () => { reset(); setFailed(true); }, reset);
+    speak(text, { ...settings, accent: accent ?? settings.accent, speaker, castSeed }, reset, () => { reset(); setFailed(true); }, reset);
   }
   return <span className="audio-button"><button className={label ? "soft" : "icon sound"}
     aria-label={playing ? "停止朗读" : `朗读 ${label ?? ""} ${text.slice(0, 75)}`} onClick={toggle}>
