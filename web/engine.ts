@@ -1,8 +1,9 @@
 import { z } from "zod";
 import { WORD_MAP, WORDS, type WordEntry } from "../server/src/words";
 import { article, choice, day, detail } from "./content";
+import { getStateKey, stateChanged } from "./session";
 
-const key = "echo-english:v1";
+const legacyKey = "echo-english:v1";
 const intervals = [1, 3, 7, 15, 30, 60];
 const shift = (date: string, days: number) => new Date(Date.parse(date + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 const count = z.number().int().nonnegative();
@@ -38,24 +39,25 @@ function empty(): Database {
 
 function load() {
   try {
-    const value = localStorage.getItem(key);
+    const value = localStorage.getItem(getStateKey());
     return value ? database.parse(JSON.parse(value)) : empty();
   } catch { return empty(); }
 }
 
-const detailKey = (word: string) => `${key}:enrich:${word}`;
+const detailKey = (word: string) => `${getStateKey()}:enrich:${word}`;
 function save(db: Database) {
   const value = JSON.stringify(db);
   try {
-    try { localStorage.setItem(key, value); }
+    try { localStorage.setItem(getStateKey(), value); }
     catch (error) {
       if (!(error instanceof DOMException) || error.name !== "QuotaExceededError") throw error;
-      for (const name of Object.keys(localStorage).filter(name => name.startsWith(detailKey(""))).slice(0, 50)) {
+      for (const name of Object.keys(localStorage).filter(name => name.startsWith(`${getStateKey()}:enrich:`)).slice(0, 50)) {
         localStorage.removeItem(name);
       }
-      localStorage.setItem(key, value);
+      localStorage.setItem(getStateKey(), value);
     }
   } catch { throw new Error("保存失败，请检查浏览器的存储空间和设置。"); }
+  stateChanged();
 }
 
 function cached(word: string) {

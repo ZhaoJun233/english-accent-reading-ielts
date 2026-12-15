@@ -37,9 +37,9 @@ bun run build       # 构建 server actions 与 client bundle
 
 ## Cloudflare 网页版 · Web edition
 
-网页版复用 Space 前端和 5,500 词词库。Bun 仅在网页构建时替换 SDK，首次调用时再加载含词库的学习引擎。Worker + Static Assets 提供网页和同源 AI 接口；学习进度、偏好、阅读与答题记录、对话次数、详解缓存都保存在当前浏览器、当前站点的 `localStorage`。清除站点数据会丢失记录，换设备、浏览器或域名不会同步。重置学习进度保留设置和详解。
+网页版复用 Space 前端和 5,500 词词库。Bun 仅在网页构建时替换 SDK，首次调用时再加载含词库的学习引擎。Worker + Static Assets 提供网页和同源 AI 接口。用户可用自设用户名（3–20 位字母/数字/下划线）与密码（8–64 位）注册登录，学习进度、偏好、阅读与答题记录、对话次数保存在 Cloudflare D1 的个人账号下并跨设备同步，账号面板里可修改密码（改后其他设备登录失效）；密码以 PBKDF2-SHA256 加盐哈希存储，无邮箱找回，忘记密码无法恢复账号。访客模式进度只存当前浏览器 `localStorage`，登录后可迁移进账号。详解缓存不进云同步。重置学习进度保留设置和详解。
 
-The web build reuses the Space UI and loads the 5,500-word engine on demand via a build-only SDK alias. A Worker serves Static Assets and same-origin AI endpoints. Progress, preferences, readings and answers, dialogue counts and word details live in this browser's localStorage for this origin. Clearing site data erases them; devices, browser profiles and domains do not sync. Reset keeps preferences and cached details.
+The web build reuses the Space UI and loads the 5,500-word engine on demand via a build-only SDK alias. A Worker serves Static Assets and same-origin AI endpoints. Users register with their own username (3–20 letters/digits/underscores) and password (8–64 chars); progress, preferences, readings and dialogue counts sync to their account in Cloudflare D1 across devices, and the password can be changed in the account panel (other sessions are signed out). Passwords are stored as salted PBKDF2-SHA256 hashes; there is no email recovery. Guest mode keeps progress in localStorage only and can migrate it into an account on sign-in. Word-detail cache is not synced. Reset keeps preferences and cached details.
 
 ### 构建和预览 · Build and preview
 
@@ -60,7 +60,7 @@ Open the URL printed by Wrangler (usually `http://localhost:8787`). Rebuild afte
 ### 部署 · Deploy
 
 1. `wrangler login`，选择托管 `zhao233.xyz` 的 Cloudflare 账户。Sign in to the Cloudflare account hosting the zone.
-2. `wrangler kv namespace create KV`，用返回的命名空间 ID 替换 `wrangler.toml` 的 `REPLACE_WITH_KV_NAMESPACE_ID`，保留绑定名 `KV`。Replace the placeholder locally with the namespace ID; keep the binding name. Do not commit the ID.
+2. `wrangler kv namespace create KV` 与 `wrangler d1 create echo-english`，用返回的 ID 分别替换 `wrangler.toml` 的 `REPLACE_WITH_KV_NAMESPACE_ID` 与 `REPLACE_WITH_D1_DATABASE_ID`，保留绑定名 `KV`/`DB`；表结构见 `web/schema.sql`（Worker 首次请求也会自动建表）。Replace the placeholders locally; keep the binding names. Do not commit the IDs. Schema: `web/schema.sql` (the Worker also creates tables on first request).
 3. 确认账户可用 Workers AI，且 `echo.zhao233.xyz` 没有冲突的 DNS 或域名绑定。`routes` 已配置 `custom_domain = true`，部署会绑定域名；仅试用 workers.dev 时先移除 `routes`。Check Workers AI access and resolve DNS or custom-domain conflicts. Deployment attaches `echo.zhao233.xyz` automatically; remove `routes` for workers.dev only.
 4. `bun run web:build`，再执行 `wrangler deploy`。访问 `https://echo.zhao233.xyz` 验证学习和生成。Build, deploy, then verify learning and generation on the custom domain.
 

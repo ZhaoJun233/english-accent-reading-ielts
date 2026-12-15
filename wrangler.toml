@@ -16,3 +16,9 @@ binding = "AI"
 binding = "KV"
 # Replace with the namespace ID from wrangler kv namespace create KV before deployment.
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "echo-english"
+# Replace with the ID from: wrangler d1 create echo-english
+database_id = "REPLACE_WITH_D1_DATABASE_ID"

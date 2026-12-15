@@ -22,7 +22,7 @@ const css = compiler.build([...candidates]);
 const common = { target: "browser", format: "esm", minify: true, define: { "process.env.NODE_ENV": '"production"' } };
 await Promise.all([dist, worker].map(path => rm(path, { recursive: true, force: true })));
 const app = await Bun.build({
-  ...common, entrypoints: [`${client}/src/main.tsx`], outdir: dist, splitting: true,
+  ...common, entrypoints: [resolve(import.meta.dir, "main-web.tsx")], outdir: dist, splitting: true,
   naming: { entry: "assets/[name]-[hash].[ext]", chunk: "assets/[name]-[hash].[ext]", asset: "assets/[name]-[hash].[ext]" },
   publicPath: "/",
   plugins: [{ name: "echo-web", setup(build) {
