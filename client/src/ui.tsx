@@ -1,7 +1,8 @@
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AudioLines, Check, Ear, Heart, Layers3, LoaderCircle, Mic, RefreshCw, Square, Volume2, X, type LucideIcon } from "lucide-react";
-import { api, type ApiResponse } from "./api";
+import { api, withTimeout, type ApiResponse } from "./api";
+import { numeric, records, strings, text } from "./data";
 import { checkSupported, recordingSupported, speak, stopSpeaking, ttsSupported, useRecorder, useSpeechCheck, type SpeakerRole } from "./speech";
 
 export type HomeData = ApiResponse<typeof api, "getHome">;
@@ -12,8 +13,27 @@ export const useLearning = () => useContext(Learning)!;
 export const tiers = ["全部", "核心高频", "常用", "进阶"];
 export const tierEnglish = ["All", "Core", "Common", "Advanced"];
 export const statuses = { new: "未学", learning: "学习中", due: "到期", mastered: "已掌握" };
-export const number = (value: number) => value.toLocaleString("en-US");
-export const dateLabel = (time: number) => new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "short", day: "numeric" }).format(time);
+export const number = (value: number) => numeric(value).toLocaleString("en-US");
+export function dateLabel(time: number) {
+  try { return new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", month: "short", day: "numeric" }).format(time); }
+  catch { return "—"; }
+}
+
+export class ErrorBoundary extends Component<{ children: ReactNode; close?: () => void; root?: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  override render() {
+    const { children, close, root } = this.props;
+    if (!this.state.failed) return children;
+    const message = <div className="notice" role="alert">页面暂时无法显示，请重试。
+      <button className="soft" onClick={() => this.setState({ failed: false })}>重试 Retry</button>
+      {close && <button className="soft" onClick={close}>关闭</button>}
+      {root && <button className="soft" onClick={() => window.location.reload()}>重新加载</button>}
+    </div>;
+    if (close) return <Modal title="页面暂时无法显示" close={close} sheet>{message}</Modal>;
+    return root ? <main className="shell">{message}</main> : message;
+  }
+}
 
 export function Heading({ icon: Icon, zh, en, page = false }: { icon: LucideIcon; zh: string; en: string; page?: boolean }) {
   const Title = page ? "h1" : "h2";
@@ -34,9 +54,23 @@ export function Notice({ error, retry }: { error: unknown; retry?: () => void })
 export function Modal({ title, close, children, sheet = false }: { title: string; close: () => void; children: ReactNode; sheet?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
-    const dialog = ref.current!;
-    dialog.showModal();
-    return () => { dialog.close(); stopSpeaking(); };
+    const dialog = ref.current;
+    if (!dialog) return;
+    if (!dialog.hasAttribute("open")) {
+      try {
+        if (typeof dialog.showModal === "function") dialog.showModal();
+      } catch {}
+      if (!dialog.hasAttribute("open")) {
+        dialog.setAttribute("open", "");
+        dialog.setAttribute("data-fallback", "");
+      }
+    }
+    return () => {
+      try { if (dialog.open) dialog.close?.(); } catch {}
+      dialog.removeAttribute("open");
+      dialog.removeAttribute("data-fallback");
+      stopSpeaking();
+    };
   }, []);
   return <dialog ref={ref} aria-label={title} className={sheet ? "sheet" : "overlay"} onCancel={event => { event.preventDefault(); close(); }}>
     {children}
@@ -46,12 +80,12 @@ export function Modal({ title, close, children, sheet = false }: { title: string
 export function Confirm({ title, text, action, cancel, confirm, pending, error }: {
   title: string; text: string; action: string; cancel: () => void; confirm: () => void; pending?: boolean; error?: unknown;
 }) {
-  return <Modal title={title} close={() => { if (!pending) cancel(); }} sheet>
+  return <ErrorBoundary close={cancel}><Modal title={title} close={() => { if (!pending) cancel(); }} sheet>
     <div className="stack"><h2>{title}</h2><p>{text}</p><Notice error={error}/>
       <div className="row equal"><button disabled={pending} className="soft" onClick={cancel}>取消 Cancel</button>
         <button disabled={pending} className="danger" onClick={confirm}>{action}</button></div>
     </div>
-  </Modal>;
+  </Modal></ErrorBoundary>;
 }
 
 export function Chips<Value extends string | number>({ label, options, value, change, disabled }: {
@@ -75,25 +109,27 @@ export function TierProgress() {
   return <section className="card stack tier-card"><Heading icon={Layers3} zh="分级进度" en="Progress"/>
     {home.tiers.map(({ tier, learned, total }) => <div key={tier} className={`tier tier-${tier}`}>
       <div className="row spread"><b>{tiers[tier]} <small>{tierEnglish[tier]}</small></b><span>{number(learned)} / {number(total)}</span></div>
-      <div className="track"><div style={{ width: `${100 * learned / total}%` }}/></div>
+      <div className="track"><div style={{ width: `${total > 0 ? 100 * learned / total : 0}%` }}/></div>
     </div>)}
   </section>;
 }
 
-export function Speaker({ text, accent, label, speaker, castSeed }: { text: string; accent?: "us" | "uk"; label?: string; speaker?: SpeakerRole; castSeed?: string }) {
+export function Speaker({ text: value, accent, label, speaker, castSeed }: { text: string; accent?: "us" | "uk"; label?: string; speaker?: SpeakerRole; castSeed?: string }) {
   const { home: { settings } } = useLearning();
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
+  const phrase = text(value);
+  if (!phrase) return null;
   if (!ttsSupported) return label ? <small>此设备不支持朗读</small> : null;
   function toggle() {
     if (playing) { stopSpeaking(); return; }
     setFailed(false);
     setPlaying(true);
     const reset = () => setPlaying(false);
-    speak(text, { ...settings, accent: accent ?? settings.accent, speaker, castSeed }, reset, () => { reset(); setFailed(true); }, reset);
+    speak(phrase, { ...settings, accent: accent ?? settings.accent, speaker, castSeed }, reset, () => { reset(); setFailed(true); }, reset);
   }
   return <span className="audio-button"><button className={label ? "soft" : "icon sound"}
-    aria-label={playing ? "停止朗读" : `朗读 ${label ?? ""} ${text.slice(0, 75)}`} onClick={toggle}>
+    aria-label={playing ? "停止朗读" : `朗读 ${label ?? ""} ${phrase.slice(0, 75)}`} onClick={toggle}>
     {playing ? <Square size={17} fill="currentColor"/> : <Volume2 size={label ? 24 : 20} strokeWidth={2.6}/>}
     {playing && label ? "停止 Stop" : label}</button>{failed && <small role="alert">朗读不可用</small>}</span>;
 }
@@ -132,10 +168,11 @@ export function Favorite({ word, changed }: { word: Word; changed?: (value: bool
 }
 
 export function Pronunciation({ word, details }: { word: Word; details?: Details | null }) {
+  const name = text(word.word);
   return <div className="pronunciation">
-    <h1 lang="en" style={{ fontSize: `clamp(30px, ${Math.min(13, 139 / word.word.length)}vw, 56px)` }}>{word.word}</h1>
-    <p className="ipa">{details ? `US ${details.phoneticUs}  ·  UK ${details.phoneticUk}` : word.phonetic || "基础词库暂无音标"}</p>
-    {ttsSupported ? <div className="row center"><Speaker text={word.word} accent="us" label="美音 US"/><Speaker text={word.word} accent="uk" label="英音 UK"/></div>
+    <h1 lang="en" style={{ fontSize: `clamp(30px, ${Math.min(13, 139 / Math.max(1, name.length))}vw, 56px)` }}>{name}</h1>
+    <p className="ipa">{details && (text(details.phoneticUs) || text(details.phoneticUk)) ? `US ${text(details.phoneticUs)}  ·  UK ${text(details.phoneticUk)}` : text(word.phonetic) || "基础词库暂无音标"}</p>
+    {ttsSupported ? <div className="row center"><Speaker text={name} accent="us" label="美音 US"/><Speaker text={name} accent="uk" label="英音 UK"/></div>
       : <small>此设备不支持朗读，请参考音标和发音提示练习。</small>}
   </div>;
 }
@@ -143,43 +180,46 @@ export function Pronunciation({ word, details }: { word: Word; details?: Details
 export function Meaning({ word, details, failed, retry, favoriteChanged }: {
   word: Word; details?: Details | null; failed: boolean; retry: () => void; favoriteChanged?: (value: boolean) => void;
 }) {
+  const sameRoot = strings(details?.sameRoot ?? []);
+  const confusables = records(details?.confusables ?? []);
+  const forms = records(word.forms);
   return <div className="meaning stack">
     <section className="card stack">
       <div className="row spread"><div className="row wrap"><span className="badge violet">{tiers[word.tier]}</span>
-        {word.tags.map(tag => <span className="badge" key={tag}>{tag.toUpperCase()}</span>)}</div>
+        {strings(word.tags).map(tag => <span className="badge" key={tag}>{tag.toUpperCase()}</span>)}</div>
         <Favorite word={word} changed={favoriteChanged}/></div>
-      <div><h2>释义 <small>Definitions · {word.pos.join(" ")}</small></h2>
-        {word.definitionsZh.map((line, index) => <p key={index}>{line}</p>)}</div>
-      <div>{word.definitionsEn.map((line, index) => <p className="muted" lang="en" key={index}>{line}</p>)}</div>
+      <div><h2>释义 <small>Definitions · {strings(word.pos).join(" ")}</small></h2>
+        {strings(word.definitionsZh).map((line, index) => <p key={index}>{line}</p>)}</div>
+      <div>{strings(word.definitionsEn).map((line, index) => <p className="muted" lang="en" key={index}>{line}</p>)}</div>
       {!details && (failed ? <Notice error="详解暂时不可用" retry={retry}/> : <Loading>例句与搭配生成中…</Loading>)}
     </section>
     {details && <>
-      <section className="tip"><Heading icon={Ear} zh="发音提示" en="Pronunciation"/><p>{details.pronunciationTipZh}</p></section>
+      <section className="tip"><Heading icon={Ear} zh="发音提示" en="Pronunciation"/><p>{text(details.pronunciationTipZh)}</p></section>
       <section className="card stack"><h2>义项与例句 <small>Examples</small></h2>
-        {details.senses.map((sense, index) => <div className="sense" key={index}>
-          <b>{index + 1}. {sense.pos} {sense.zh}</b><p>{sense.en}</p>
-          <div className="example"><div className="row spread"><strong lang="en">{sense.exampleEn}</strong><Speaker text={sense.exampleEn}/></div>
-            <p className="muted">{sense.exampleZh}</p></div></div>)}
+        {records(details.senses).map((sense, index) => <div className="sense" key={index}>
+          <b>{index + 1}. {text(sense.pos)} {text(sense.zh)}</b><p>{text(sense.en)}</p>
+          <div className="example"><div className="row spread"><strong lang="en">{text(sense.exampleEn)}</strong><Speaker text={sense.exampleEn}/></div>
+            <p className="muted">{text(sense.exampleZh)}</p></div></div>)}
       </section>
       <section className="card stack"><h2>常用搭配 <small>Collocations</small></h2>
-        <div className="row wrap">{details.collocations.map(item => <span className="badge" key={item}>{item}<Speaker text={item.split(/[（(]/)[0] ?? item}/></span>)}</div>
-        <h2>词根词缀 <small>Word family</small></h2><p>{details.rootAffixZh}</p>
-        {details.sameRoot.length > 0 && <div><b>同根词</b>{details.sameRoot.map(item => <div className="row spread" key={item}>{item}<Speaker text={item.split(/[（(]/)[0] ?? item}/></div>)}</div>}
-        {details.confusables.length > 0 && <div><h2>易混词 <small>Confusables</small></h2>{details.confusables.map(item => <div className="row" key={item.word}><b>{item.word}</b><Speaker text={item.word}/><span>{item.noteZh}</span></div>)}</div>}
+        <div className="row wrap">{strings(details.collocations).map(item => <span className={ttsSupported ? "badge with-audio" : "badge"} key={item}>{item}<Speaker text={item.split(/[（(]/)[0] ?? item}/></span>)}</div>
+        <h2>词根词缀 <small>Word family</small></h2><p>{text(details.rootAffixZh)}</p>
+        {sameRoot.length > 0 && <div><b>同根词</b>{sameRoot.map(item => <div className="row spread" key={item}>{item}<Speaker text={item.split(/[（(]/)[0] ?? item}/></div>)}</div>}
+        {confusables.length > 0 && <div><h2>易混词 <small>Confusables</small></h2>{confusables.map(item => <div className="row" key={item.word}><b>{text(item.word)}</b><Speaker text={item.word}/><span>{text(item.noteZh)}</span></div>)}</div>}
       </section>
     </>}
-    {word.forms.length > 0 && <section className="card stack"><h2>词形变化 <small>Forms</small></h2><div className="row wrap">{word.forms.map(({ label, value }) =>
-      <span key={label+value} className="badge">{label} · {value}<Speaker text={value}/></span>)}</div></section>}
+    {forms.length > 0 && <section className="card stack"><h2>词形变化 <small>Forms</small></h2><div className="row wrap">{forms.map(({ label, value }) =>
+      <span key={text(label)+text(value)} className={ttsSupported ? "badge with-audio" : "badge"}>{text(label)} · {text(value)}<Speaker text={value}/></span>)}</div></section>}
   </div>;
 }
 
 export function WordDetail({ name, close }: { name: string; close: () => void }) {
   const client = useQueryClient();
   const query = useQuery({ queryKey: ["word", name], queryFn: () => api.getWord({ word: name }) });
-  const data = query.data;
+  const data = text(query.data?.word?.word) ? query.data : undefined;
   const more = useQuery({ queryKey: ["enrichment", name], enabled: !!data && !data.enrichment, staleTime: Infinity, retry: false,
     queryFn: async () => {
-      const result = (await api.enrichWords({ words: [name] })).results[name];
+      const result = (await withTimeout(() => api.enrichWords({ words: [name] }))).results?.[name];
       if (!result) throw new Error("暂时无法生成详解");
       return result;
     },

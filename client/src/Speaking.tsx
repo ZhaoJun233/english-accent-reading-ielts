@@ -3,7 +3,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, CheckCircle2, ChevronLeft, ChevronRight, Ear, Languages, MessagesSquare, Mic, Play, Square, X } from "lucide-react";
 import { api } from "./api";
 import { drills, scenes, type Role, type Scene } from "./dialogues";
-import { Chips, Heading, Modal, Notice, Repeat, Speaker, useLearning } from "./ui";
+import { Chips, ErrorBoundary, Heading, Modal, Notice, Repeat, Speaker, useLearning } from "./ui";
+import { numeric } from "./data";
 import { speak, stopSpeaking, ttsSupported, useVoiceCast, type CastMember } from "./speech";
 
 const castLabel = (member: CastMember, fallback: string) => member.voice
@@ -23,7 +24,7 @@ function Dialogue({ scene, close }: { scene: Scene; close: () => void }) {
   const complete = useMutation({ mutationFn: () => api.completeDialogue({ sceneId: scene.id }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["home"] }),
   });
-  const count = complete.data?.completions ?? dialogueCompletions[scene.id] ?? 0;
+  const count = complete.data?.completions ?? numeric(dialogueCompletions?.[scene.id] ?? 0);
   const cast = useVoiceCast(settings.accent, scene.id);
   function play(index: number, all: boolean) {
     const line = scene.lines[index];
@@ -48,7 +49,7 @@ function Dialogue({ scene, close }: { scene: Scene; close: () => void }) {
   }
   useEffect(() => {
     const index = playing >= 0 ? playing : role === "both" ? -1 : turn;
-    bubbles.current[index]?.scrollIntoView({ block: "nearest" });
+    try { bubbles.current[index]?.scrollIntoView?.({ block: "nearest" }); } catch {}
   }, [playing, turn, role]);
   const active = scene.lines[turn];
   return <Modal title={scene.titleZh} close={close}>
@@ -106,8 +107,8 @@ export function Speaking({ initial }: { initial?: Scene }) {
     <div className="scene-grid">{scenes.map(item => <button key={item.id} className="card scene" onClick={() => { stopSpeaking(); setScene(item); }}>
       <span className="row spread"><span className="tile"><item.icon size={27} strokeWidth={2.6}/></span><small>{item.level}</small></span>
       <b>{item.titleZh}</b><small>{item.titleEn}</small>
-      {!!home.dialogueCompletions[item.id] && <span className="row completed"><CheckCircle2 size={16}/>已完成 {home.dialogueCompletions[item.id]} 次</span>}
+      {!!numeric(home.dialogueCompletions?.[item.id] ?? 0) && <span className="row completed"><CheckCircle2 size={16}/>已完成 {home.dialogueCompletions[item.id]} 次</span>}
     </button>)}</div>
-    {scene && <Dialogue scene={scene} close={() => setScene(undefined)}/>}
+    {scene && <ErrorBoundary key={scene.id} close={() => setScene(undefined)}><Dialogue scene={scene} close={() => setScene(undefined)}/></ErrorBoundary>}
   </div>;
 }

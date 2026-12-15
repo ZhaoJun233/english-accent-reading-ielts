@@ -2,12 +2,14 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { BookOpenCheck, ChartColumn, Check, CircleUserRound, Clock3, Flame, Heart, History, Medal, Settings2, Trash2 } from "lucide-react";
 import { api, type ApiRequest } from "./api";
+import { numeric, text } from "./data";
 import { Chips, Confirm, Heading, Notice, TierProgress, number, useLearning, type HomeData } from "./ui";
 
 export function Settings({ full = false }: { full?: boolean }) {
   const { home: { settings } } = useLearning();
   const client = useQueryClient();
   const [rate, setRate] = useState<number>();
+  const speed = numeric(rate ?? settings.rate, 0.95);
   const update = useMutation({
     mutationFn: (patch: ApiRequest<typeof api, "updateSettings">) => api.updateSettings(patch),
     onSuccess: next => client.setQueryData<HomeData>(["home"], current => current && { ...current, settings: next }),
@@ -21,8 +23,8 @@ export function Settings({ full = false }: { full?: boolean }) {
     <div className="row spread wrap"><b>口音 <small>Accent</small></b>
       <Chips label="口音" options={[["us", "美音 US"], ["uk", "英音 UK"]]} value={settings.accent} change={accent => update.mutate({ accent })} disabled={update.isPending}/></div>
     {full && <>
-      <label><span className="row spread"><b>语速 <small>Speed</small></b><strong>{(rate ?? settings.rate).toFixed(2)}×</strong></span>
-        <input aria-label="朗读语速" type="range" min="0.7" max="1.2" step="0.05" value={rate ?? settings.rate} disabled={update.isPending}
+      <label><span className="row spread"><b>语速 <small>Speed</small></b><strong>{speed.toFixed(2)}×</strong></span>
+        <input aria-label="朗读语速" type="range" min="0.7" max="1.2" step="0.05" value={speed} disabled={update.isPending}
           onChange={event => setRate(event.target.valueAsNumber)} onPointerUp={saveRate} onBlur={saveRate} onKeyUp={saveRate}/></label>
       <div className="row spread"><b>自动朗读 <small>Autoplay</small></b>
         <button className="switch" role="switch" aria-label="自动朗读" aria-checked={settings.autoplay} disabled={update.isPending}
@@ -55,7 +57,7 @@ export function Me() {
     <div className="two-columns"><TierProgress/>
       <section className="card stack"><Heading icon={ChartColumn} zh="近七天词数" en="Last 7 days"/>
         <div className="weekly">{last7Days.map(item => <div key={item.date}>
-          <b>{item.words}</b><div className="bar" style={{ height: `${Math.max(3, item.words / max * 86)}px` }}/><small>{item.date.slice(5).replace("-", "/")}</small>
+          <b>{item.words}</b><div className="bar" style={{ height: `${Math.max(3, item.words / max * 86)}px` }}/><small>{text(item.date).slice(5).replace("-", "/")}</small>
         </div>)}</div>
       </section></div>
     <Settings full/>

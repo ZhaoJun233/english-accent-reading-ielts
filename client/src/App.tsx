@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AudioLines, BookOpen, CalendarDays, ChevronRight, CircleUserRound, Flame, GraduationCap, History, MessagesSquare, Newspaper, PartyPopper, Play, Target } from "lucide-react";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import { api } from "./api";
+import { normalizeHome } from "./data";
 import { scenes, type Scene } from "./dialogues";
 import { Mascot } from "./Mascot";
 import { Me, Settings } from "./Me";
@@ -11,7 +12,7 @@ import { Speaking } from "./Speaking";
 import { Study, type Round } from "./Study";
 import { Words } from "./Words";
 import { stopSpeaking } from "./speech";
-import { Heading, Learning, Loading, Notice, ProgressRing, TierProgress, WordDetail, dateLabel, number, useLearning } from "./ui";
+import { ErrorBoundary, Heading, Learning, Loading, Notice, ProgressRing, TierProgress, WordDetail, dateLabel, number, useLearning } from "./ui";
 
 const tabs = [
   ["学习", "Learn", GraduationCap], ["单词本", "Words", BookOpen], ["口语", "Speaking", MessagesSquare],
@@ -23,7 +24,8 @@ function Learn({ start, pending, error, practice }: { start: () => void; pending
   const { home: { stats, recentSessions, settings: { roundSize }, last7Days } } = useLearning();
   const fresh = Math.min(stats.newRemaining, roundSize - Math.min(stats.dueToday, Math.floor(roundSize * 0.45)));
   const due = Math.min(stats.dueToday, roundSize - fresh);
-  const today = Date.parse(last7Days.at(-1)!.date);
+  const parsed = Date.parse(last7Days[last7Days.length - 1]?.date ?? "");
+  const today = Number.isFinite(parsed) && parsed >= 0 ? parsed : Date.now();
   const scene = scenes[Math.floor(today / 86400000) % scenes.length]!;
   return <div className="stack home">
     <header className="row spread brand"><span className="logo"><AudioLines size={27} strokeWidth={3.2}/></span>
@@ -66,7 +68,18 @@ function Learn({ start, pending, error, practice }: { start: () => void; pending
 
 export function App() {
   const client = useQueryClient();
-  const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}), refetchInterval: 60000 });
+  const home = useQuery({ queryKey: ["home"], queryFn: () => api.getHome({}), select: normalizeHome, refetchInterval: 60000 });
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (!home.isPending || slow) return;
+    const timer = setTimeout(() => setSlow(true), 12000);
+    return () => clearTimeout(timer);
+  }, [home.isPending, slow]);
+  async function retryHome() {
+    setSlow(false);
+    await client.cancelQueries({ queryKey: ["home"], exact: true });
+    await home.refetch();
+  }
   const [tab, setTab] = useState<Tab>("Learn");
   const [scene, setScene] = useState<Scene>();
   const [round, setRound] = useState<Round>();
@@ -77,24 +90,29 @@ export function App() {
     stopSpeaking();
     setScene(daily);
     setTab(next);
-    document.querySelector("[data-generated-space-root]")?.scrollTo({ top: 0 });
+    try { document.querySelector("[data-generated-space-root]")?.scrollTo?.({ top: 0 }); } catch {}
   }
-  if (!home.data) return <main className="shell">{home.isPending ? <Loading>正在准备词库… Loading</Loading> : <Notice error="学习数据加载失败" retry={() => void home.refetch()}/>}</main>;
+  function closeRound() { setRound(undefined); start.reset(); void client.invalidateQueries({ queryKey: ["home"] }); }
+  if (!home.data) return <main className="shell">{home.isPending && !slow ? <Loading>正在准备词库… Loading</Loading> :
+    <Notice error={home.isPending ? "网络较慢，学习数据仍在加载，请稍候或重试。" : "学习数据加载失败"} retry={retryHome}/>}</main>;
   return <Learning.Provider value={{ home: home.data, openWord: name => { stopSpeaking(); setWord(name); } }}>
     <SafeAreaTopScrim/>
     <main className={`shell ${tab === "Learn" ? "wide" : ""}`}>
-      {tab === "Learn" && <Learn start={() => start.mutate()} pending={start.isPending} error={start.error} practice={daily => navigate("Speaking", daily)}/>}
-      {tab === "Words" && <Words/>}
-      {tab === "Speaking" && <Speaking initial={scene}/>}
-      {tab === "Reading" && <Reading/>}
-      {tab === "Me" && <Me/>}
+      <ErrorBoundary key={tab}>
+        {tab === "Learn" && <Learn start={() => start.mutate()} pending={start.isPending} error={start.error} practice={daily => navigate("Speaking", daily)}/>}
+        {tab === "Words" && <Words/>}
+        {tab === "Speaking" && <Speaking initial={scene}/>}
+        {tab === "Reading" && <Reading/>}
+        {tab === "Me" && <Me/>}
+      </ErrorBoundary>
     </main>
     <nav className="bottom-nav fixed pb-safe" aria-label="主导航"><div>{tabs.map(([zh, en, Icon]) =>
       <button key={en} disabled={start.isPending} aria-current={tab === en ? "page" : undefined} onClick={() => navigate(en)}>
         <span><Icon size={29} strokeWidth={3} fill={["Learn","Words","Speaking"].includes(en) ? "currentColor" : "none"}/></span><b>{zh}</b><small>{en}</small>
       </button>)}</div></nav>
-    {round && <Study key={round.sessionId} round={round} restart={() => start.mutate()} starting={start.isPending} startError={start.error}
-      close={() => { setRound(undefined); start.reset(); void client.invalidateQueries({ queryKey: ["home"] }); }}/>}
-    {word && <WordDetail key={word} name={word} close={() => setWord(undefined)}/>}
+    {round && <ErrorBoundary key={round.sessionId} close={closeRound}>
+      <Study round={round} restart={() => start.mutate()} starting={start.isPending} startError={start.error} close={closeRound}/>
+    </ErrorBoundary>}
+    {word && <ErrorBoundary key={word} close={() => setWord(undefined)}><WordDetail name={word} close={() => setWord(undefined)}/></ErrorBoundary>}
   </Learning.Provider>;
 }

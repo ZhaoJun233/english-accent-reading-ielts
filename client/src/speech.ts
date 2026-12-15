@@ -11,8 +11,14 @@ export type VoiceSettings = {
   /** Silence after the line finishes (used between lines when playing a whole dialogue). */
   pauseAfterMs?: number;
 };
-export const ttsSupported = typeof window !== "undefined" && !!window.speechSynthesis && !!window.SpeechSynthesisUtterance;
-export const recordingSupported = typeof MediaRecorder !== "undefined" && !!globalThis.navigator?.mediaDevices?.getUserMedia;
+function safely<Result>(operation: () => Result): Result | undefined {
+  try { return operation(); } catch { return undefined; }
+}
+
+const synth = safely(() => window.speechSynthesis);
+export const ttsSupported = !!safely(() => synth && typeof window.SpeechSynthesisUtterance === "function"
+  && typeof synth.speak === "function" && typeof synth.cancel === "function" && Array.isArray(synth.getVoices()));
+export const recordingSupported = !!safely(() => typeof MediaRecorder === "function" && typeof navigator.mediaDevices?.getUserMedia === "function");
 
 // ---------------------------------------------------------------------------
 // Voice casting
@@ -54,8 +60,8 @@ function voiceScore(voice: SpeechSynthesisVoice, accent: "us" | "uk"): number {
 }
 
 function englishVoices(): SpeechSynthesisVoice[] {
-  if (!ttsSupported) return [];
-  return window.speechSynthesis.getVoices()
+  if (!ttsSupported || !synth) return [];
+  return synth.getVoices()
     .filter(voice => voice.lang.replace("_", "-").toLowerCase().startsWith("en"))
     .filter(voice => !NOVELTY_NAMES.some(hint => voice.name.toLowerCase().includes(hint)));
 }
@@ -110,32 +116,29 @@ function pickCast(accent: "us" | "uk", seed: string): Cast {
 export function useVoiceCast(accent: "us" | "uk", seed = ""): Cast {
   const [, refresh] = useState(0);
   useEffect(() => {
-    if (!ttsSupported) return;
+    if (!ttsSupported || !synth) return;
     const update = () => refresh(count => count + 1);
-    window.speechSynthesis.addEventListener("voiceschanged", update);
-    return () => window.speechSynthesis.removeEventListener("voiceschanged", update);
+    safely(() => synth.addEventListener("voiceschanged", update));
+    return () => { safely(() => synth.removeEventListener("voiceschanged", update)); };
   }, []);
-  return pickCast(accent, seed);
+  return safely(() => pickCast(accent, seed)) ?? { A: { gender: "female" }, B: { gender: "male" }, distinct: false };
 }
 
 // Prime the voice list early: many browsers only populate it asynchronously.
-if (ttsSupported) {
-  try {
-    window.speechSynthesis.getVoices();
-    window.speechSynthesis.addEventListener("voiceschanged", () => window.speechSynthesis.getVoices());
-  } catch { /* some WebViews expose speechSynthesis but throw on use */ }
+if (ttsSupported && synth) {
+  safely(() => synth.addEventListener("voiceschanged", () => safely(() => synth.getVoices())));
 }
 
 function waitForVoices(): Promise<void> {
-  if (!ttsSupported || englishVoices().length) return Promise.resolve();
+  if (!ttsSupported || !synth || englishVoices().length) return Promise.resolve();
   return new Promise(resolve => {
     const timer = window.setTimeout(done, 700);
     function done() {
       window.clearTimeout(timer);
-      window.speechSynthesis.removeEventListener("voiceschanged", done);
+      safely(() => synth?.removeEventListener("voiceschanged", done));
       resolve();
     }
-    window.speechSynthesis.addEventListener("voiceschanged", done);
+    try { synth.addEventListener("voiceschanged", done); } catch { done(); }
   });
 }
 
@@ -237,17 +240,16 @@ export function stopSpeaking() {
   pauseTimer = resumeTimer = undefined;
   const cancel = onCancel;
   onCancel = undefined;
-  if (ttsSupported) window.speechSynthesis.cancel();
-  cancel?.();
+  if (ttsSupported) safely(() => synth?.cancel());
+  if (cancel) safely(cancel);
 }
 
 const sleep = (ms: number) => new Promise<void>(resolve => { pauseTimer = window.setTimeout(resolve, ms); });
 
 export function speak(text: string, settings: VoiceSettings, done?: () => void, failed?: () => void, cancelled?: () => void) {
   stopSpeaking();
-  if (!ttsSupported) { failed?.(); return; }
-  const synth = window.speechSynthesis;
-  document.querySelectorAll("audio").forEach(player => player.pause());
+  if (!ttsSupported || !synth || !text) { failed?.(); return; }
+  safely(() => document.querySelectorAll("audio").forEach(player => player.pause()));
   const mine = generation;
   onCancel = cancelled;
   const finish = (callback?: () => void) => {
@@ -255,10 +257,14 @@ export function speak(text: string, settings: VoiceSettings, done?: () => void, 
     onCancel = undefined;
     if (resumeTimer) window.clearInterval(resumeTimer);
     resumeTimer = undefined;
-    callback?.();
+    if (callback) safely(callback);
   };
   // Chrome sometimes stalls long speech; nudging resume keeps it moving.
-  resumeTimer = window.setInterval(() => { if (synth.speaking && !synth.paused) synth.resume(); }, 5000);
+  resumeTimer = window.setInterval(() => {
+    if (mine !== generation) return;
+    try { if (synth.speaking && !synth.paused) synth.resume(); }
+    catch { onCancel = undefined; stopSpeaking(); failed?.(); }
+  }, 5000);
 
   void (async () => {
     await waitForVoices();
@@ -288,7 +294,7 @@ export function speak(text: string, settings: VoiceSettings, done?: () => void, 
         // Some browsers drop the end event; never let a line hang forever.
         const watchdog = window.setTimeout(() => settle(false), Math.max(6000, spoken.length / (shape.rate * 8) * 1000 + 5000));
         utterance.onend = () => settle(false);
-        utterance.onerror = event => settle(event.error !== "interrupted" && event.error !== "canceled");
+        utterance.onerror = event => settle(event?.error !== "interrupted" && event?.error !== "canceled");
         try { synth.speak(utterance); } catch { settle(true); }
       });
       if (mine !== generation) return;
@@ -297,7 +303,11 @@ export function speak(text: string, settings: VoiceSettings, done?: () => void, 
       if (pause > 0) await sleep(pause);
     }
     finish(done);
-  })();
+  })().catch(() => finish(failed));
+}
+
+function releaseTracks(stream?: MediaStream) {
+  safely(() => stream?.getTracks().forEach(track => safely(() => track.stop())));
 }
 
 export function useRecorder() {
@@ -310,10 +320,10 @@ export function useRecorder() {
   useEffect(() => () => {
     generation.current++;
     const current = recorder.current;
-    if (current?.state === "recording") current.stop();
-    current?.stream.getTracks().forEach(track => track.stop());
+    safely(() => { if (current?.state === "recording") current.stop(); });
+    releaseTracks(safely(() => current?.stream));
   }, []);
-  useEffect(() => () => { if (audioUrl) URL.revokeObjectURL(audioUrl); }, [audioUrl]);
+  useEffect(() => () => { if (audioUrl) safely(() => URL.revokeObjectURL(audioUrl)); }, [audioUrl]);
 
   async function start() {
     if (!recordingSupported) { setError("此设备不支持录音，请直接跟读。"); return; }
@@ -323,37 +333,49 @@ export function useRecorder() {
     setState("requesting");
     const request = ++generation.current;
     let stream: MediaStream | undefined;
-    const release = () => stream?.getTracks().forEach(track => track.stop());
+    const release = () => releaseTracks(stream);
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       if (request !== generation.current) { release(); return; }
       const media = new MediaRecorder(stream);
       recorder.current = media;
       const chunks: Blob[] = [];
-      media.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+      media.ondataavailable = event => { if (event.data?.size) chunks.push(event.data); };
       media.onstop = () => {
         release();
         if (request !== generation.current) return;
-        if (chunks.length) setAudioUrl(URL.createObjectURL(new Blob(chunks, { type: media.mimeType })));
+        const url = chunks.length && safely(() => URL.createObjectURL(new Blob(chunks, { type: media.mimeType })));
+        if (url) setAudioUrl(url);
         else setError("没有录到声音，请再试一次。");
         setState("idle");
       };
-      media.onerror = () => { release(); setState("idle"); setError("录音中断，请重试。"); };
+      media.onerror = () => {
+        release();
+        if (request !== generation.current) return;
+        setState("idle"); setError("录音中断，请重试。");
+      };
       media.start();
       setState("recording");
     } catch (reason) {
       release();
       if (request === generation.current) {
-        setDenied(reason instanceof DOMException && reason.name === "NotAllowedError");
+        setDenied(!!safely(() => reason instanceof DOMException && reason.name === "NotAllowedError"));
         setError("无法使用麦克风，请检查权限或直接跟读。");
         setState("idle");
       }
     }
   }
   function stop() {
-    if (recorder.current?.state === "recording") {
+    const current = recorder.current;
+    try {
+      if (!current || current.state !== "recording") throw new Error();
       setState("saving");
-      recorder.current.stop();
+      current.stop();
+    } catch {
+      generation.current++;
+      releaseTracks(safely(() => current?.stream));
+      setState("idle");
+      setError("录音中断，请重试。");
     }
   }
   return { state, start, stop, audioUrl, error, denied };
@@ -369,15 +391,15 @@ interface Recognition {
 }
 type Recognizer = new () => Recognition;
 const browser = globalThis as unknown as { SpeechRecognition?: Recognizer; webkitSpeechRecognition?: Recognizer };
-const Engine = browser.SpeechRecognition ?? browser.webkitSpeechRecognition;
-export const checkSupported = !!Engine;
+const Engine = safely(() => browser.SpeechRecognition) ?? safely(() => browser.webkitSpeechRecognition);
+export const checkSupported = typeof Engine === "function";
 
 export function useSpeechCheck(target: string, accent: VoiceSettings["accent"] = "us") {
   const [transcript, setTranscript] = useState("");
   const [listening, setListening] = useState(false);
   const [error, setError] = useState("");
   const current = useRef<Recognition | null>(null);
-  useEffect(() => () => { current.current?.abort(); }, [target]);
+  useEffect(() => () => { safely(() => current.current?.abort()); }, [target]);
   function start() {
     if (!Engine) return;
     stopSpeaking();
@@ -388,14 +410,18 @@ export function useSpeechCheck(target: string, accent: VoiceSettings["accent"] =
       const check = new Engine();
       current.current = check;
       check.lang = accent === "us" ? "en-US" : "en-GB";
-      check.onresult = event => setTranscript(event.results[0]?.[0]?.transcript ?? "");
+      check.onresult = event => {
+        const result = safely(() => event.results[0]?.[0]?.transcript);
+        if (typeof result === "string") setTranscript(result);
+        else failed();
+      };
       check.onerror = failed;
       check.onend = () => setListening(false);
       setListening(true);
       check.start();
     } catch { failed(); }
   }
-  const tokens = (line: string) => line.toLowerCase().match(/[a-z']+/g) ?? [];
+  const tokens = (line: string) => typeof line === "string" ? line.toLowerCase().match(/[a-z']+/g) ?? [] : [];
   const expected = tokens(target);
   const heard = new Set(tokens(transcript));
   const score = Math.round(100 * expected.filter(word => heard.has(word)).length / Math.max(1, expected.length));

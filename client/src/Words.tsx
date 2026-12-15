@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { BookOpen, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
 import { api, type ApiRequest } from "./api";
+import { numeric, records, strings, text } from "./data";
 import { Chips, Favorite, Heading, Loading, Notice, Speaker, number, statuses, tiers, useLearning } from "./ui";
 
 type Filters = Pick<Required<ApiRequest<typeof api, "listWords">>, "tier" | "exam" | "status">;
@@ -22,7 +23,12 @@ export function Words() {
   const words = useQuery({ queryKey: ["words", args], queryFn: () => api.listWords(args) });
   const data = words.data;
   function filter(patch: Partial<Filters>) { setFilters({ ...filters, ...patch }); setPage(1); }
-  function go(next: number) { setPage(next); start.current?.scrollIntoView({ block: "start" }); }
+  function go(next: number) {
+    setPage(next);
+    try { start.current?.scrollIntoView?.({ block: "start" }); } catch {}
+  }
+  const current = numeric(data?.page ?? page, page);
+  const pages = numeric(data?.pageCount ?? current, current);
   return <div className="stack">
     <Heading icon={BookOpen} zh="单词本" en="Words" page/>
     <section className="card stack filters">
@@ -35,16 +41,16 @@ export function Words() {
     <div className="list-anchor" ref={start}>{data && <b>共 {number(data.total)} 词 <small>Results</small></b>}</div>
     {words.isPending ? <Loading/> : !data ? <Notice error="词库加载失败" retry={() => void words.refetch()}/> : !data.total ?
       <div className="card stack center-text"><h2>没有匹配的单词</h2><button className="soft" onClick={() => { setInput(""); filter(initial); }}>清除筛选 Clear filters</button></div> : <>
-      <div className="card divided word-list">{data.items.map(word => <div key={word.word} className="row word-row">
+      <div className="card divided word-list">{records(data.items).filter(word => text(word.word)).map(word => <div key={word.word} className="row word-row">
         <button className="word-link grow" onClick={() => openWord(word.word)}>
-          <span className="row wrap"><strong lang="en">{word.word}</strong><span className="ipa">{word.phonetic}</span></span>
-          <span className="gloss">{word.pos.join(" ")} {word.definitionsZh[0]?.replace(/^[a-z]+\.\s*/i, "")}</span>
-          <span className="row"><span className="badge violet">{tiers[word.tier]}</span><span className={`badge ${word.status}`}>{statuses[word.status]}</span></span>
+          <span className="row wrap"><strong lang="en">{word.word}</strong><span className="ipa">{text(word.phonetic)}</span></span>
+          <span className="gloss">{strings(word.pos).join(" ")} {strings(word.definitionsZh)[0]?.replace(/^[a-z]+\.\s*/i, "")}</span>
+          <span className="row"><span className="badge violet">{tiers[word.tier]}</span><span className={`badge ${word.status}`}>{text(statuses[word.status])}</span></span>
         </button><Favorite word={word}/><Speaker text={word.word}/>
       </div>)}</div>
-      <div className="row spread pagination"><button className="soft" disabled={data.page === 1} onClick={() => go(data.page - 1)}><ChevronLeft size={18}/>上一页</button>
-        <small>第 {data.page} / {data.pageCount} 页 · 共 {number(data.total)} 词</small>
-        <button className="soft" disabled={data.page === data.pageCount} onClick={() => go(data.page + 1)}>下一页<ChevronRight size={18}/></button></div>
+      <div className="row spread pagination"><button className="soft" disabled={current === 1} onClick={() => go(current - 1)}><ChevronLeft size={18}/>上一页</button>
+        <small>第 {current} / {pages} 页 · 共 {number(data.total)} 词</small>
+        <button className="soft" disabled={current === pages} onClick={() => go(current + 1)}>下一页<ChevronRight size={18}/></button></div>
     </>}
   </div>;
 }

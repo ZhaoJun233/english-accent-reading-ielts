@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, CircleCheckBig, PartyPopper, Play, X } from "lucide-react";
-import { api, type ApiRequest, type ApiResponse } from "./api";
+import { api, withTimeout, type ApiRequest, type ApiResponse } from "./api";
+import { records, text } from "./data";
 import { speak, stopSpeaking } from "./speech";
 import { Confirm, Loading, Meaning, Modal, Notice, Pronunciation, Repeat, Speaker, useLearning, type Details } from "./ui";
 
@@ -10,14 +11,14 @@ type Card = Round["queue"][number] & { retry?: boolean };
 type Grade = ApiRequest<typeof api, "gradeWord">["grade"];
 const grades = [["again", "没记住", "Again"], ["hard", "模糊", "Hard"], ["good", "记住了", "Good"], ["easy", "太简单", "Easy"]] as const;
 
-function usePrefetch(round: Round) {
+function usePrefetch(cards: Card[]) {
   const client = useQueryClient();
   const [details, setDetails] = useState<Record<string, Details | null>>({});
   async function fetchBatch(words: string[]) {
-    const response = await api.enrichWords({ words }).catch(() => null);
+    const response = await withTimeout(() => api.enrichWords({ words })).catch(() => null);
     const updates: Record<string, Details | null> = {};
     for (const word of words) {
-      const result = response?.results[word] ?? null;
+      const result = response?.results?.[word] ?? null;
       updates[word] = result;
       if (result) client.setQueryData(["enrichment", word], result);
     }
@@ -25,12 +26,12 @@ function usePrefetch(round: Round) {
   }
   useEffect(() => {
     let stopped = false;
-    const words = round.queue.filter(card => !card.enrichment).map(card => card.word.word);
+    const words = cards.filter(card => !card.enrichment).map(card => card.word.word);
     const timer = setTimeout(async () => {
       while (!stopped && words.length) await fetchBatch(words.splice(0, 4));
     }, 0);
     return () => { stopped = true; clearTimeout(timer); };
-  }, [round]);
+  }, [cards]);
   function retry(word: string) {
     setDetails(current => { const next = { ...current }; delete next[word]; return next; });
     void fetchBatch([word]);
@@ -43,20 +44,22 @@ export function Study({ round, close, restart, starting, startError }: {
 }) {
   const { home: { settings }, openWord } = useLearning();
   const client = useQueryClient();
-  const [queue, setQueue] = useState<Card[]>(round.queue);
+  const [cards] = useState(() => records(round.queue).filter(card => text(card.word?.word)));
+  const [queue, setQueue] = useState<Card[]>(cards);
   const [position, setPosition] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [forgotten, setForgotten] = useState<string[]>([]);
   const [favorites, setFavorites] = useState<Record<string, boolean>>({});
-  const prefetch = usePrefetch(round);
+  const prefetch = usePrefetch(cards);
   const top = useRef<HTMLDivElement>(null);
   const card = queue[position];
   const name = card?.word.word;
   const details = card?.enrichment ?? (name ? prefetch.details[name] : undefined);
   const finish = useMutation({
-    mutationFn: (missed: number) => api.finishSession({ sessionId: round.sessionId, total: round.queue.length,
-      remembered: round.queue.length - missed, forgotten: missed, newCount: round.counts.new, reviewCount: round.counts.review }),
+    mutationFn: (missed: number) => api.finishSession({ sessionId: round.sessionId, total: cards.length,
+      remembered: cards.length - missed, forgotten: missed,
+      newCount: cards.filter(card => card.kind === "new").length, reviewCount: cards.filter(card => card.kind === "review").length }),
     onSuccess: () => client.invalidateQueries({ queryKey: ["home"] }),
   });
   const grade = useMutation({
@@ -76,7 +79,7 @@ export function Study({ round, close, restart, starting, startError }: {
     },
   });
   useEffect(() => {
-    top.current?.closest("dialog")?.scrollTo({ top: 0 });
+    try { top.current?.closest("dialog")?.scrollTo?.({ top: 0 }); } catch {}
     if (name && settings.autoplay) speak(name, settings);
     return stopSpeaking;
   }, [position, name, settings.autoplay, settings.accent, settings.rate]);
@@ -108,9 +111,9 @@ export function Study({ round, close, restart, starting, startError }: {
           </div>
         </>}
       </> : <section className="card stack center-text summary">
-        {round.queue.length ? <>
+        {cards.length ? <>
           <CircleCheckBig size={72}/><h1>本轮完成！<small>Round complete</small></h1>
-          <div className="row equal"><div>记住了 Remembered<strong>{round.queue.length - forgotten.length}</strong></div><div>没记住 Forgotten<strong>{forgotten.length}</strong></div></div>
+          <div className="row equal"><div>记住了 Remembered<strong>{cards.length - forgotten.length}</strong></div><div>没记住 Forgotten<strong>{forgotten.length}</strong></div></div>
           {forgotten.map(word => <div className="row spread" key={word}><button className="link grow" onClick={() => openWord(word)}>{word}</button><Speaker text={word}/></div>)}
           {finish.isPending && <Loading>正在保存本轮记录…</Loading>}
           <Notice error={finish.error && "本轮记录保存失败"} retry={() => finish.mutate(forgotten.length)}/>

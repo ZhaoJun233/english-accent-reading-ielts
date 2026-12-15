@@ -33,6 +33,7 @@ const settingsOut = z.object({
   roundSize: z.literal([10, 15, 20, 30]), accent: z.enum(["us", "uk"]),
   rate: z.number().min(0.7).max(1.2), autoplay: z.boolean(),
 });
+const settingsPatch = settingsOut.partial();
 const totals = z.object({ total: count, learned: count, mastered: count });
 const activityOut = z.object({ streakDays: count, todayWords: count });
 const readingId = z.object({ id: count.positive() });
@@ -76,9 +77,14 @@ async function progressMap(db: Db) {
 
 async function preferences(db: Db) {
   const rows = await db.select().from(settings);
-  return settingsOut.parse({ roundSize: 20, accent: "us", rate: 0.95, autoplay: true,
-    ...Object.fromEntries(rows.map(row => [row.key, JSON.parse(row.value)])),
-  });
+  const values: z.infer<typeof settingsOut> = { roundSize: 20, accent: "us", rate: 0.95, autoplay: true };
+  for (const row of rows) {
+    try {
+      const patch = settingsPatch.parse({ [row.key]: JSON.parse(row.value) });
+      Object.assign(values, patch);
+    } catch { continue; }
+  }
+  return values;
 }
 
 async function activity(db: Db, today: string) {
@@ -105,7 +111,8 @@ async function activity(db: Db, today: string) {
 async function cached(db: Db, words: string[]) {
   const results: Record<string, Enrichment> = Object.create(null);
   if (words.length) for (const row of await db.select().from(enrichment).where(inArray(enrichment.word, words))) {
-    results[row.word] = enrichmentOut.parse(JSON.parse(row.data));
+    try { results[row.word] = enrichmentOut.parse(JSON.parse(row.data)); }
+    catch { continue; }
   }
   return results;
 }
@@ -113,11 +120,13 @@ async function cached(db: Db, words: string[]) {
 async function loadReading(db: Db, id: number) {
   const [row] = await db.select().from(readings).where(eq(readings.id, id));
   if (!row) throw new Error("找不到这篇短文，请重新选择。");
-  return {
-    ...row, questions: readingContent.shape.questions.parse(JSON.parse(row.questions)),
-    vocab: readingContent.shape.vocab.parse(JSON.parse(row.vocab)).map(item => ({ ...item, inBook: WORD_MAP.has(item.word.toLowerCase()) })),
-    answers: row.answers ? answers.parse(JSON.parse(row.answers)) : null,
-  };
+  try {
+    return {
+      ...row, questions: readingContent.shape.questions.parse(JSON.parse(row.questions)),
+      vocab: readingContent.shape.vocab.parse(JSON.parse(row.vocab)).map(item => ({ ...item, inBook: WORD_MAP.has(item.word.toLowerCase()) })),
+      answers: row.answers ? answers.parse(JSON.parse(row.answers)) : null,
+    };
+  } catch { throw new Error("短文内容不完整，请重新选择或生成短文。"); }
 }
 
 export const Actions = {
@@ -168,7 +177,7 @@ export const Actions = {
       const { roundSize } = await preferences(db);
       const rows = await progressMap(db);
       const fresh = WORDS.filter(entry => !rows.get(entry.word)?.reps);
-      const due = [...rows.values()].filter(row => statusOf(row, today) === "due")
+      const due = [...rows.values()].filter(row => WORD_MAP.has(row.word) && statusOf(row, today) === "due")
         .sort((left, right) => left.dueDate!.localeCompare(right.dueDate!) || left.stage - right.stage);
       const takeNew = Math.min(fresh.length, roundSize - Math.min(due.length, Math.floor(roundSize * 0.45)));
       const takeDue = Math.min(due.length, roundSize - takeNew);
@@ -177,7 +186,7 @@ export const Actions = {
       let nextDue = 0;
       while (nextNew < takeNew || nextDue < takeDue) {
         for (let slot = 0; slot < 2 && nextNew < takeNew; slot++) order.push({ entry: fresh[nextNew++]!, kind: "new" });
-        if (nextDue < takeDue) order.push({ entry: requireWord(due[nextDue++]!.word), kind: "review" });
+        if (nextDue < takeDue) order.push({ entry: WORD_MAP.get(due[nextDue++]!.word)!, kind: "review" });
       }
       const details = await cached(db, order.map(item => item.entry.word));
       const [session] = await db.insert(sessions).values({ startedAt: Date.now() }).returning();
@@ -282,6 +291,7 @@ export const Actions = {
           if (values.length) {
             await db.insert(enrichment).values(values).onConflictDoNothing();
             Object.assign(results, await cached(db, missing));
+            for (const { word, ...data } of items) if (missing.includes(word)) results[word] ??= data;
           }
         } catch {
           return { results, failed: unique.filter(word => !results[word]) };
@@ -320,7 +330,7 @@ export const Actions = {
 
   updateSettings: defineAction({
     description: "更新每轮词数、朗读口音、语速或自动朗读偏好。",
-    request: settingsOut.partial(), response: settingsOut,
+    request: settingsPatch, response: settingsOut,
     async handler(ctx, args) {
       const db = database(ctx);
       const values = Object.entries(args).map(([key, value]) => ({ key, value: JSON.stringify(value) }));
@@ -336,7 +346,10 @@ export const Actions = {
     async handler(ctx, { topic, level }) {
       const db = database(ctx);
       const recent = await db.select().from(progress).where(isNotNull(progress.lastSeenAt)).orderBy(desc(progress.lastSeenAt));
-      const targets = new Set(recent.map(row => requireWord(row.word)).filter(entry => Math.abs(entry.tier - level) <= 1).slice(0, 8).map(entry => entry.word));
+      const targets = new Set(recent.filter(row => {
+        const entry = WORD_MAP.get(row.word);
+        return entry && Math.abs(entry.tier - level) <= 1;
+      }).slice(0, 8).map(row => row.word));
       const core = WORDS.filter(entry => entry.tier === 1);
       const offset = Math.floor(Date.parse(day()) / 86400000) * 8;
       for (let index = 0; targets.size < 8; index++) targets.add(core[(offset + index) % core.length]!.word);
@@ -357,7 +370,11 @@ export const Actions = {
     request: z.object({}), response: z.array(z.object({ id: count, topic: text, titleEn: text, titleZh: text, createdAt: count, score: count.nullable(), totalQuestions: count })),
     async handler(ctx) {
       const rows = await database(ctx).select().from(readings).orderBy(desc(readings.createdAt)).limit(10);
-      return rows.map(({ id, topic, titleEn, titleZh, createdAt, score, questions }) => ({ id, topic, titleEn, titleZh, createdAt, score, totalQuestions: readingContent.shape.questions.parse(JSON.parse(questions)).length }));
+      return rows.map(({ id, topic, titleEn, titleZh, createdAt, score, questions }) => {
+        let totalQuestions = 3;
+        try { totalQuestions = readingContent.shape.questions.parse(JSON.parse(questions)).length; } catch {}
+        return { id, topic, titleEn, titleZh, createdAt, score, totalQuestions };
+      });
     },
   }),
 
