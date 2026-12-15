@@ -21,6 +21,7 @@
   "packageManager": "bun@1.3.10",
   "private": false,
   "scripts": {
+    "web:build": "bun ./web/build.mjs",
     "build": "bun run build:server && bun run build:client",
     "build:client": "bun ./client/build.mjs",
     "build:server": "cd server && bun build ./src/actions.ts --target=bun --outfile=./dist/actions.js",

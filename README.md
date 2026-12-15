@@ -35,6 +35,39 @@ bun run build       # 构建 server actions 与 client bundle
 
 在 Muse 中运行时，数据库（学习进度、详解缓存、阅读记录）由运行时管理，不在本仓库内。When running inside Muse, the database (progress, cached word details, readings) is managed by the runtime and is not part of this repository.
 
+## Cloudflare 网页版 · Web edition
+
+网页版复用 Space 前端和 5,500 词词库。Bun 仅在网页构建时替换 SDK，首次调用时再加载含词库的学习引擎。Worker + Static Assets 提供网页和同源 AI 接口；学习进度、偏好、阅读与答题记录、对话次数、详解缓存都保存在当前浏览器、当前站点的 `localStorage`。清除站点数据会丢失记录，换设备、浏览器或域名不会同步。重置学习进度保留设置和详解。
+
+The web build reuses the Space UI and loads the 5,500-word engine on demand via a build-only SDK alias. A Worker serves Static Assets and same-origin AI endpoints. Progress, preferences, readings and answers, dialogue counts and word details live in this browser's localStorage for this origin. Clearing site data erases them; devices, browser profiles and domains do not sync. Reset keeps preferences and cached details.
+
+### 构建和预览 · Build and preview
+
+准备 Bun、项目现有依赖和 Wrangler 4 CLI。构建使用现有 Tailwind v4 `compile` API 处理主题和安全区样式，Nunito 本地打包，无需额外 CSS CLI。Wrangler 开发模式的 AI 可能需要登录、联网并消耗真实额度。
+
+Use Bun with the project dependencies and Wrangler 4 CLI. The build uses the installed Tailwind v4 `compile` API for the theme and safe-area styles, with local Nunito and no extra CSS CLI. AI in Wrangler dev may require login and connectivity and consume real quota.
+
+```sh
+bun run web:build
+bun run tsc --noEmit -p web/tsconfig.json
+wrangler dev
+```
+
+打开终端显示的地址（通常是 `http://localhost:8787`）。修改前端后重新构建。`web/dist/` 是静态资源，`web/dist-worker/worker.js` 是独立 ES 模块；Wrangler 直接构建 `web/worker.ts`。
+
+Open the URL printed by Wrangler (usually `http://localhost:8787`). Rebuild after UI changes. `web/dist/` holds the assets and `web/dist-worker/worker.js` is a standalone ES module. Wrangler builds `web/worker.ts` directly.
+
+### 部署 · Deploy
+
+1. `wrangler login`，选择托管 `zhao233.xyz` 的 Cloudflare 账户。Sign in to the Cloudflare account hosting the zone.
+2. `wrangler kv namespace create KV`，用返回的命名空间 ID 替换 `wrangler.toml` 的 `REPLACE_WITH_KV_NAMESPACE_ID`，保留绑定名 `KV`。Replace the placeholder locally with the namespace ID; keep the binding name. Do not commit the ID.
+3. 确认账户可用 Workers AI，且 `echo.zhao233.xyz` 没有冲突的 DNS 或域名绑定。`routes` 已配置 `custom_domain = true`，部署会绑定域名；仅试用 workers.dev 时先移除 `routes`。Check Workers AI access and resolve DNS or custom-domain conflicts. Deployment attaches `echo.zhao233.xyz` automatically; remove `routes` for workers.dev only.
+4. `bun run web:build`，再执行 `wrangler deploy`。访问 `https://echo.zhao233.xyz` 验证学习和生成。Build, deploy, then verify learning and generation on the custom domain.
+
+`AI` 绑定使用 `@cf/meta/llama-3.3-70b-instruct-fp8-fast`，无需外部密钥。生成时会发出单词和释义提示，或话题、等级和目标词。KV 共享逐词详解和每个话题/等级的短文池，池满三篇后随机复用，可能不包含本次目标词。仅实际请求 AI 的生成按 IP 和上海日期计数（详解 40 次/日、阅读 15 次/日）；KV 最终一致，限流为近似值。免费额度耗尽或服务失败时可重试，基础学习与已保存内容仍可用。
+
+The `AI` binding runs `@cf/meta/llama-3.3-70b-instruct-fp8-fast` without external keys. Generation sends words and hints or topic, level and targets. KV shares word details and a pool per topic/level. Once three passages are available, a random one is reused and may not match today's targets. Only requests invoking AI count toward the per-IP Shanghai-day limits (40 enrichments, 15 readings). KV is eventually consistent, so limits are approximate. When the free allowance runs out or AI fails, users can retry and continue studying with saved content.
+
 ## 数据来源 Data source
 
 单词基础数据（词形、音标、释义、考试标签、词频）来自开源英汉词典 **ECDICT**（[skywind3000/ECDICT](https://github.com/skywind3000/ECDICT)，MIT 协议）：从带 IELTS/TOEFL 标签的词条中按考试覆盖、Collins 星级、词频等排序取 5,500 词，清洗后打包为 `server/src/words.json`。词条详解与阅读短文由模型按需生成并缓存。

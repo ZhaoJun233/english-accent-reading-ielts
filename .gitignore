@@ -4,6 +4,8 @@ node_modules/
 
 # build output / caches
 dist/
+web/dist-worker/
+.wrangler/
 dist-cvm/
 .space-build/
 .space-build-cvm/

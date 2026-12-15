@@ -1,0 +1,8 @@
+{
+  "extends": "../client/tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./.tsbuildinfo.web",
+    "paths": { "@hatch/space-sdk/client": ["./shim.ts"] }
+  },
+  "include": ["./*.ts", "../client/src/**/*"]
+}
