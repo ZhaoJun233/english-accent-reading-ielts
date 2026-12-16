@@ -159,5 +159,5 @@ export function AuthGate() {
   }, []);
   if (mode === "checking") return <><style>{authStyles}</style><Loading/></>;
   if (mode === "auth") return <AuthForm onGuest={() => { activateGuest(); setError(""); setMode("app"); }} onSignedIn={async username => { await signIn(username); setMode("app"); }}/ >;
-  return <><AccountEntry onSignOut={() => { setError(""); setMode("auth"); }}/><App/>{error && <div role="alert">{error}</div>}</>;
+  return <><style>{authStyles}</style><AccountEntry onSignOut={() => { setError(""); setMode("auth"); }}/><App/>{error && <div role="alert">{error}</div>}</>;
 }
