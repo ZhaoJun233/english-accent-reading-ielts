@@ -10,11 +10,12 @@ let muted = false;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let syncState: SyncState = "synced";
 const listeners = new Set<() => void>();
+let snapshot = { identity, ready, syncState };
 
-function notify() { for (const listener of listeners) listener(); }
+function notify() { snapshot = { identity, ready, syncState }; for (const listener of listeners) listener(); }
 function setSyncState(value: SyncState) { syncState = value; notify(); }
 export function subscribeSession(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); }
-export function getSessionSnapshot() { return { identity, ready, syncState }; }
+export function getSessionSnapshot() { return snapshot; }
 export function getStateKey() { return stateKey; }
 export function isSessionReady() { return ready; }
 
